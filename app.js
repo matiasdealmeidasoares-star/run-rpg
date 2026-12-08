@@ -1,5 +1,6 @@
+
 (() => {
-  const $ = selector => document.querySelector(selector);
+  const $ = (selector) => document.querySelector(selector);
 
   const config = window.RUN_CONFIG || {};
   const db = config.SUPABASE_URL && config.SUPABASE_ANON_KEY
@@ -9,9 +10,8 @@
   let user = null;
   let currentCampaign = null;
   let currentRole = null;
-  let editingCharacterId = null;
-  let selectedCharacter = null;
-  let myCharacters = [];
+  let currentCharacterId = null;
+  let characters = [];
 
   const fields = [
     "name", "age", "profession", "personality", "history", "features",
@@ -29,20 +29,25 @@
     agility: "Agilidade"
   };
 
-  const usernameEmail = username =>
+  const usernameEmail = (username) =>
     username.trim().toLowerCase() + "@run.local";
 
-  const escapeHtml = value =>
-    String(value ?? "").replace(/[&<>"']/g, char => ({
+  function message(text) {
+    $("#auth-message").textContent = text;
+  }
+
+  function notify(text) {
+    alert(text);
+  }
+
+  function escapeHTML(value) {
+    return String(value ?? "").replace(/[&<>"']/g, char => ({
       "&": "&amp;",
       "<": "&lt;",
       ">": "&gt;",
       '"': "&quot;",
-      "'": "&#39;"
-    }[char]));
-
-  function authMessage(text) {
-    $("#auth-message").textContent = text;
+      "'": "&#039;"
+    })[char]);
   }
 
   function showDashboard() {
@@ -53,21 +58,116 @@
       user.user_metadata?.username || "Jogador";
   }
 
-  function showTab(tab) {
-    document.querySelectorAll(".dashboard-tab").forEach(button => {
-      button.classList.toggle("active", button.dataset.tab === tab);
-    });
+  // --------------------------------------------------
+  // ESTRUTURA DAS ABAS
+  // --------------------------------------------------
 
-    $("#sheets-section").classList.toggle("hidden", tab !== "sheets");
-    $("#campaigns-section").classList.toggle("hidden", tab !== "campaigns");
-    $("#campaign-view").classList.add("hidden");
+  function prepareDashboard() {
+    const dashboard = $("#dashboard");
+
+    const tabs = document.createElement("nav");
+    tabs.className = "dashboard-tabs";
+    tabs.innerHTML = `
+      <button type="button" id="sheets-tab" class="tab active">Fichas</button>
+      <button type="button" id="campaigns-tab" class="tab">Campanhas</button>
+    `;
+
+    const sheetsSection = document.createElement("section");
+    sheetsSection.id = "sheets-section";
+    sheetsSection.innerHTML = `
+      <div class="page-heading">
+        <div>
+          <span class="eyebrow">SEUS PERSONAGENS</span>
+          <h1>MINHAS FICHAS</h1>
+        </div>
+        <button type="button" id="new-sheet" class="primary">+ Criar ficha</button>
+      </div>
+      <p class="muted">
+        Você pode manter até 3 fichas. Elas ficam salvas na sua conta
+        e podem ser usadas em diferentes campanhas.
+      </p>
+      <div id="sheet-list" class="campaign-list"></div>
+      <div id="sheet-editor" class="hidden"></div>
+    `;
+
+    const createGrid = $(".create-grid");
+    const campaignList = $(".campaign-section");
+
+    dashboard.insertBefore(tabs, createGrid);
+    dashboard.insertBefore(sheetsSection, createGrid);
+
+    // O formulário de personagem passa a ser independente das campanhas.
+    const characterPanel = $("#character-panel");
+    if (characterPanel) {
+      $("#sheet-editor").appendChild(characterPanel);
+      characterPanel.classList.remove("hidden");
+    }
+
+    $("#sheets-tab").onclick = () => showTab("sheets");
+    $("#campaigns-tab").onclick = () => showTab("campaigns");
+
+    $("#new-sheet").onclick = () => createCharacter();
+
+    $("#back-button").onclick = async () => {
+      $("#campaign-view").classList.add("hidden");
+      $("#campaign-list").parentElement.classList.remove("hidden");
+      $(".create-grid").classList.remove("hidden");
+      $(".page-heading").classList.remove("hidden");
+      showTab("campaigns");
+      await loadCampaigns();
+    };
+
+    // O painel original da ficha não deve aparecer dentro da campanha.
+    $("#character-panel")?.classList.add("hidden");
+
+    const campaignView = $("#campaign-view");
+    if (campaignView) {
+      const playerPanel = document.createElement("section");
+      playerPanel.id = "campaign-player-panel";
+      playerPanel.className = "panel hidden";
+      playerPanel.innerHTML = `
+        <h2>Sua personagem nesta campanha</h2>
+        <label>
+          Escolher ficha
+          <select id="campaign-character-select"></select>
+        </label>
+        <button type="button" id="select-campaign-character" class="primary">
+          Usar esta ficha
+        </button>
+        <div id="campaign-roll-result" class="dice-result">
+          Selecione uma ficha para rolar dados.
+        </div>
+        <h3>Histórico de rolagens</h3>
+        <div id="campaign-roll-history"></div>
+      `;
+      campaignView.appendChild(playerPanel);
+
+      $("#select-campaign-character").onclick = selectCampaignCharacter;
+    }
+
+    showTab("sheets");
   }
 
-  document.querySelectorAll(".dashboard-tab").forEach(button => {
-    button.onclick = () => showTab(button.dataset.tab);
-  });
+  function showTab(tab) {
+    const sheets = tab === "sheets";
 
+    $("#sheets-section").classList.toggle("hidden", !sheets);
+    $(".create-grid").classList.toggle("hidden", sheets);
+    $(".campaign-section").classList.toggle("hidden", sheets);
+    $("#campaign-view").classList.add("hidden");
+    $(".page-heading").classList.toggle("hidden", sheets);
+
+    $("#sheets-tab").classList.toggle("active", sheets);
+    $("#campaigns-tab").classList.toggle("active", !sheets);
+
+    if (sheets) {
+      loadCharacters();
+    }
+  }
+
+  // --------------------------------------------------
   // LOGIN E CADASTRO
+  // --------------------------------------------------
 
   $("#login-tab").onclick = () => {
     $("#login-form").classList.remove("hidden");
@@ -83,16 +183,15 @@
     $("#login-tab").classList.remove("active");
   };
 
-  $("#register-form").onsubmit = async event => {
+  $("#register-form").onsubmit = async (event) => {
     event.preventDefault();
-
-    if (!db) return authMessage("Configure o config.js primeiro.");
+    if (!db) return message("Configure o config.js primeiro.");
 
     const username = $("#register-username").value.trim();
     const password = $("#register-password").value;
 
     if (!/^[A-Za-z0-9_]{3,24}$/.test(username)) {
-      return authMessage("Username inválido.");
+      return message("Username inválido.");
     }
 
     const { data, error } = await db.auth.signUp({
@@ -101,152 +200,165 @@
       options: { data: { username } }
     });
 
-    if (error) return authMessage(error.message);
+    if (error) return message(error.message);
 
     if (!data.session) {
-      return authMessage(
-        "Conta criada. Se a confirmação de email estiver ativa, desative-a no Supabase para este login por username funcionar."
+      return message(
+        "Conta criada. Desative a confirmação de email no Supabase e entre."
       );
     }
 
     user = data.user;
     showDashboard();
+    prepareDashboard();
     await loadCharacters();
     await loadCampaigns();
   };
 
-  $("#login-form").onsubmit = async event => {
+  $("#login-form").onsubmit = async (event) => {
     event.preventDefault();
+    if (!db) return message("Configure o config.js primeiro.");
 
-    if (!db) return authMessage("Configure o config.js primeiro.");
+    const username = $("#login-username").value.trim();
+    const password = $("#login-password").value;
 
     const { data, error } = await db.auth.signInWithPassword({
-      email: usernameEmail($("#login-username").value),
-      password: $("#login-password").value
+      email: usernameEmail(username),
+      password
     });
 
-    if (error) return authMessage("Username ou senha incorretos.");
+    if (error) return message("Username ou senha incorretos.");
 
     user = data.user;
     showDashboard();
+    prepareDashboard();
     await loadCharacters();
     await loadCampaigns();
   };
 
   $("#logout").onclick = async () => {
-    if (db) await db.auth.signOut();
+    await db.auth.signOut();
     location.reload();
   };
 
-  // FICHAS
-
-  function resetCharacterForm() {
-    $("#character-form").reset();
-    editingCharacterId = null;
-
-    $("#editor-title").textContent = "Nova ficha";
-    $("#save-status").textContent = "Não salvo";
-
-    const form = $("#character-form").elements;
-
-    ["strength", "wisdom", "vigor", "agility"].forEach(key => {
-      form[key].value = 1;
-    });
-
-    form.pv_current.value = 10;
-    form.det_current.value = 10;
-
-    updateAttributes();
-  }
-
-  $("#new-character").onclick = () => {
-    if (myCharacters.length >= 3) {
-      alert("Você já atingiu o limite de 3 fichas.");
-      return;
-    }
-
-    resetCharacterForm();
-    $("#character-editor").classList.remove("hidden");
-    $("#character-editor").scrollIntoView({ behavior: "smooth" });
-  };
-
-  $("#cancel-character").onclick = () => {
-    $("#character-editor").classList.add("hidden");
-  };
+  // --------------------------------------------------
+  // FICHAS PESSOAIS
+  // --------------------------------------------------
 
   async function loadCharacters() {
+    const list = $("#sheet-list");
+    if (!list) return;
+
     const { data, error } = await db
       .from("characters")
-      .select("id,date,created_at,updated_at")
+      .select("id, data, created_at, updated_at")
       .eq("user_id", user.id)
       .order("created_at", { ascending: true });
 
     if (error) {
-      $("#character-list").textContent = error.message;
+      list.textContent = "Erro ao carregar fichas: " + error.message;
       return;
     }
 
-    myCharacters = (data || []).map(row => ({
-      id: row.id,
-      data: row.date || {}
-    }));
-
+    characters = data || [];
     renderCharacters();
   }
 
   function renderCharacters() {
-    const list = $("#character-list");
+    const list = $("#sheet-list");
     list.innerHTML = "";
 
-    if (!myCharacters.length) {
-      list.innerHTML = '<div class="empty-state">Você ainda não criou nenhuma ficha.</div>';
-      return;
+    if (characters.length === 0) {
+      list.textContent = "Você ainda não criou nenhuma ficha.";
     }
 
-    myCharacters.forEach(character => {
+    characters.forEach(character => {
+      const info = character.data || {};
       const card = document.createElement("article");
-      card.className = "character-card";
+      card.className = "campaign-card";
 
       const title = document.createElement("h3");
-      title.textContent = character.data.name || "Personagem sem nome";
+      title.textContent = info.name || "Personagem sem nome";
 
-      const info = document.createElement("p");
-      info.textContent = [
-        character.data.profession,
-        character.data.age ? `${character.data.age} anos` : null
-      ].filter(Boolean).join(" • ") || "Ficha ainda não preenchida.";
-
-      const actions = document.createElement("div");
-      actions.className = "card-actions";
+      const profession = document.createElement("p");
+      profession.textContent = info.profession || "Profissão não definida";
 
       const edit = document.createElement("button");
+      edit.type = "button";
       edit.className = "secondary";
-      edit.textContent = "Editar";
+      edit.textContent = "Editar ficha";
       edit.onclick = () => editCharacter(character);
 
       const remove = document.createElement("button");
+      remove.type = "button";
       remove.className = "secondary";
       remove.textContent = "Excluir";
+      remove.style.marginLeft = "8px";
       remove.onclick = () => deleteCharacter(character.id);
 
-      actions.append(edit, remove);
-      card.append(title, info, actions);
-      list.append(card);
+      card.append(title, profession, edit, remove);
+      list.appendChild(card);
     });
+
+    $("#new-sheet").disabled = characters.length >= 3;
+    $("#new-sheet").textContent = characters.length >= 3
+      ? "Limite de 3 fichas atingido"
+      : "+ Criar ficha";
+  }
+
+  async function createCharacter() {
+    if (characters.length >= 3) {
+      return notify("Você já possui 3 fichas.");
+    }
+
+    const { data, error } = await db
+      .from("characters")
+      .insert({
+        user_id: user.id,
+        data: {}
+      })
+      .select("id, data, created_at, updated_at")
+      .single();
+
+    if (error) {
+      return notify("Erro ao criar ficha: " + error.message);
+    }
+
+    characters.push(data);
+    editCharacter(data);
+    renderCharacters();
   }
 
   function editCharacter(character) {
-    editingCharacterId = character.id;
-    fillCharacter(character.data);
+    currentCharacterId = character.id;
 
-    $("#editor-title").textContent = "Editar ficha";
-    $("#save-status").textContent = "Alterações não salvas";
-    $("#character-editor").classList.remove("hidden");
-    $("#character-editor").scrollIntoView({ behavior: "smooth" });
+    const editor = $("#sheet-editor");
+    editor.classList.remove("hidden");
+
+    $("#character-panel").classList.remove("hidden");
+
+    fillCharacter(character.data || {});
+    $("#save-status").textContent = "Não salvo";
+
+    editor.scrollIntoView({ behavior: "smooth" });
   }
 
   async function deleteCharacter(id) {
-    if (!confirm("Excluir esta ficha permanentemente? Se ela estiver vinculada a uma campanha, desvincule-a primeiro.")) return;
+    const used = await db
+      .from("oneshot_members")
+      .select("id")
+      .eq("character_id", id)
+      .limit(1);
+
+    if (used.error) {
+      return notify("Não foi possível verificar o uso da ficha: " + used.error.message);
+    }
+
+    if (used.data?.length) {
+      return notify("Esta ficha está vinculada a uma campanha. Desvincule-a antes de excluir.");
+    }
+
+    if (!confirm("Tem certeza de que deseja excluir esta ficha?")) return;
 
     const { error } = await db
       .from("characters")
@@ -254,12 +366,15 @@
       .eq("id", id)
       .eq("user_id", user.id);
 
-    if (error) {
-      alert("Não foi possível excluir: " + error.message);
-      return;
+    if (error) return notify("Erro ao excluir: " + error.message);
+
+    characters = characters.filter(character => character.id !== id);
+    if (currentCharacterId === id) {
+      currentCharacterId = null;
+      $("#sheet-editor").classList.add("hidden");
     }
 
-    await loadCharacters();
+    renderCharacters();
   }
 
   function fillCharacter(data) {
@@ -267,9 +382,8 @@
 
     fields.forEach(field => {
       const input = form.elements[field];
-
       if (input && data[field] !== undefined) {
-        input.value = data[field] ?? "";
+        input.value = data[field];
       }
     });
 
@@ -282,9 +396,10 @@
 
     fields.forEach(field => {
       const input = form.elements[field];
+      if (!input) return;
 
       data[field] = input.type === "number"
-        ? (input.value === "" ? 0 : Number(input.value))
+        ? Number(input.value || 0)
         : input.value.trim();
     });
 
@@ -292,92 +407,80 @@
   }
 
   function updateAttributes() {
-    const form = $("#character-form").elements;
+    const form = $("#character-form");
+    if (!form) return false;
 
-    const values = ["strength", "wisdom", "vigor", "agility"]
-      .map(key => Number(form[key].value));
+    const strength = Number(form.elements.strength.value);
+    const wisdom = Number(form.elements.wisdom.value);
+    const vigor = Number(form.elements.vigor.value);
+    const agility = Number(form.elements.agility.value);
 
-    const used = values.reduce((sum, value) => sum + value, 0) - 4;
+    const used = strength + wisdom + vigor + agility - 4;
 
     $("#attribute-counter").textContent =
       `Pontos extras: ${used}/4`;
 
-    $("#pv-maximum").textContent = `Máximo: ${values[2] * 10}`;
-    $("#det-maximum").textContent = `Máximo: ${values[1] * 10}`;
+    $("#pv-maximum").textContent = `Máximo: ${vigor * 10}`;
+    $("#det-maximum").textContent = `Máximo: ${wisdom * 10}`;
 
-    form.pv_current.max = values[2] * 10;
-    form.det_current.max = values[1] * 10;
+    form.elements.pv_current.max = vigor * 10;
+    form.elements.det_current.max = wisdom * 10;
 
-    return used === 4 && values.every(value =>
-      Number.isInteger(value) && value >= 1 && value <= 3
-    );
+    return used === 4 &&
+      [strength, wisdom, vigor, agility].every(value =>
+        Number.isInteger(value) && value >= 1 && value <= 3
+      );
   }
 
-  $("#character-form").oninput = event => {
+  $("#character-form").oninput = (event) => {
     if (["strength", "wisdom", "vigor", "agility"].includes(event.target.name)) {
       updateAttributes();
     }
   };
 
-  $("#character-form").onsubmit = async event => {
+  $("#character-form").onsubmit = async (event) => {
     event.preventDefault();
 
-    const data = readCharacter();
+    if (!currentCharacterId) {
+      return notify("Selecione ou crie uma ficha primeiro.");
+    }
+
+    const characterData = readCharacter();
 
     if (!updateAttributes()) {
-      alert("Distribua exatamente 4 pontos extras. Cada atributo deve ficar entre 1 e 3.");
-      return;
+      return notify("Distribua exatamente 4 pontos extras. Cada atributo deve ficar entre 1 e 3.");
     }
 
     if (
-      data.pv_current > data.vigor * 10 ||
-      data.det_current > data.wisdom * 10 ||
-      data.pv_current < 0 ||
-      data.det_current < 0
+      characterData.pv_current > characterData.vigor * 10 ||
+      characterData.det_current > characterData.wisdom * 10
     ) {
-      alert("Confira os valores de PV e Determinação.");
-      return;
+      return notify("PV e Determinação atuais não podem ultrapassar seus máximos.");
     }
 
     $("#save-status").textContent = "Salvando...";
 
-    let result;
+    const { error } = await db
+      .from("characters")
+      .update({
+        data: characterData,
+        updated_at: new Date().toISOString()
+      })
+      .eq("id", currentCharacterId)
+      .eq("user_id", user.id);
 
-    if (editingCharacterId) {
-      result = await db
-        .from("characters")
-        .update({
-          date: data,
-          updated_at: new Date().toISOString()
-        })
-        .eq("id", editingCharacterId)
-        .eq("user_id", user.id);
-    } else {
-      if (myCharacters.length >= 3) {
-        alert("Você já atingiu o limite de 3 fichas.");
-        return;
-      }
-
-      result = await db
-        .from("characters")
-        .insert({
-          user_id: user.id,
-          date: data
-        });
-    }
-
-    if (result.error) {
+    if (error) {
       $("#save-status").textContent = "Erro ao salvar";
-      alert(result.error.message);
-      return;
+      return notify("Erro ao salvar ficha: " + error.message);
     }
 
     $("#save-status").textContent = "Ficha salva!";
-    $("#character-editor").classList.add("hidden");
     await loadCharacters();
   };
 
+  // --------------------------------------------------
   // CAMPANHAS
+  // --------------------------------------------------
 
   function generateInviteCode() {
     const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -391,7 +494,7 @@
   async function loadCampaigns() {
     const { data, error } = await db
       .from("oneshot_members")
-      .select("role,oneshots(id,name,description,invite_code,master_id)")
+      .select("role, oneshots(id,name,description,invite_code)")
       .eq("user_id", user.id);
 
     const list = $("#campaign-list");
@@ -402,15 +505,15 @@
       return;
     }
 
-    const campaigns = (data || []).filter(member => member.oneshots);
-
-    if (!campaigns.length) {
-      list.innerHTML = '<div class="empty-state">Você ainda não participa de nenhuma campanha.</div>';
+    if (!data?.length) {
+      list.textContent = "Você ainda não participa de nenhuma campanha.";
       return;
     }
 
-    campaigns.forEach(member => {
+    data.forEach(member => {
       const campaign = member.oneshots;
+      if (!campaign) return;
+
       const card = document.createElement("article");
       card.className = "campaign-card";
 
@@ -425,216 +528,186 @@
       description.textContent = campaign.description || "Sem descrição.";
 
       const button = document.createElement("button");
+      button.type = "button";
       button.className = "secondary";
       button.textContent = "Abrir mesa";
       button.onclick = () => openCampaign(campaign, member.role);
 
       card.append(role, title, description, button);
-      list.append(card);
+      list.appendChild(card);
     });
   }
 
-  $("#create-campaign-form").onsubmit = async event => {
+  $("#create-campaign-form").onsubmit = async (event) => {
     event.preventDefault();
 
     const name = $("#campaign-name").value.trim();
     const description = $("#campaign-description").value.trim();
+    const inviteCode = generateInviteCode();
 
-    const { data, error } = await db.rpc("create_oneshot", {
-      p_name: name,
-      p_description: description,
-      p_invite_code: generateInviteCode()
-    });
-
-    if (error) {
-      alert("Erro ao criar campanha: " + error.message);
-      return;
-    }
-
-    const { data: campaign, error: fetchError } = await db
+    const { data, error } = await db
       .from("oneshots")
-      .select("*")
-      .eq("id", data)
+      .insert({
+        name,
+        description,
+        invite_code: inviteCode,
+        master_id: user.id
+      })
+      .select()
       .single();
 
-    if (fetchError) {
-      alert(fetchError.message);
-      return;
+    if (error) {
+      return notify("Erro ao criar campanha: " + error.message);
+    }
+
+    const { error: memberError } = await db
+      .from("oneshot_members")
+      .insert({
+        oneshot_id: data.id,
+        user_id: user.id,
+        role: "master"
+      });
+
+    if (memberError) {
+      return notify(
+        "A campanha foi criada, mas não foi possível registrar o mestre: " +
+        memberError.message
+      );
     }
 
     event.target.reset();
     await loadCampaigns();
-    openCampaign(campaign, "master");
+    openCampaign(data, "master");
   };
 
-  $("#join-campaign-form").onsubmit = async event => {
+  $("#join-campaign-form").onsubmit = async (event) => {
     event.preventDefault();
 
-    const code = $("#invite-code").value.trim().toUpperCase();
+    const code = $("#invite-code").value.trim();
 
     const { data, error } = await db.rpc("join_oneshot", { code });
 
     if (error) {
-      alert("Não foi possível entrar: " + error.message);
-      return;
+      return notify("Não foi possível entrar: " + error.message);
     }
 
-    const { data: campaign, error: fetchError } = await db
+    const { data: campaign, error: campaignError } = await db
       .from("oneshots")
       .select("*")
       .eq("id", data)
       .single();
 
-    if (fetchError) {
-      alert(fetchError.message);
-      return;
-    }
+    if (campaignError) return notify(campaignError.message);
 
     event.target.reset();
     await loadCampaigns();
     openCampaign(campaign, "player");
   };
 
-  // ABRIR CAMPANHA
-
   async function openCampaign(campaign, role) {
     currentCampaign = campaign;
     currentRole = role;
-    selectedCharacter = null;
 
-    $("#sheets-section").classList.add("hidden");
-    $("#campaigns-section").classList.add("hidden");
     $("#campaign-view").classList.remove("hidden");
+    $("#campaign-list").parentElement.classList.add("hidden");
+    $(".create-grid").classList.add("hidden");
+    $(".page-heading").classList.add("hidden");
+    $("#sheets-section").classList.add("hidden");
 
     $("#campaign-title").textContent = campaign.name;
     $("#campaign-description-view").textContent = campaign.description || "";
-
     $("#campaign-role").textContent =
       role === "master" ? "MESA DO MESTRE" : "ÁREA DO JOGADOR";
 
     $("#master-panel").classList.toggle("hidden", role !== "master");
-    $("#player-panel").classList.toggle("hidden", role !== "player");
-    $("#campaign-dice-panel").classList.toggle("hidden", role !== "player");
+    $("#campaign-player-panel").classList.toggle("hidden", role === "master");
 
     if (role === "master") {
       $("#campaign-invite-code").textContent = campaign.invite_code;
-      await loadPlayersAndRolls();
+      await loadPlayers();
+      await loadRollHistory();
     } else {
-      await loadCharacterChoices();
+      await loadCampaignCharacterOptions();
+      await loadRollHistory();
     }
   }
 
-  $("#back-button").onclick = async () => {
-    $("#campaign-view").classList.add("hidden");
-    showTab("campaigns");
-    await loadCampaigns();
-  };
-
   $("#copy-invite").onclick = async () => {
-    try {
-      await navigator.clipboard.writeText($("#campaign-invite-code").textContent);
-      $("#copy-invite").textContent = "Copiado!";
-    } catch {
-      alert("Não foi possível copiar automaticamente.");
-    }
+    await navigator.clipboard.writeText($("#campaign-invite-code").textContent);
+    $("#copy-invite").textContent = "Copiado!";
   };
 
-  // VINCULAR FICHA À CAMPANHA
+  // --------------------------------------------------
+  // FICHA VINCULADA À CAMPANHA
+  // --------------------------------------------------
 
-  async function loadCharacterChoices() {
+  async function loadCampaignCharacterOptions() {
+    await loadCharacters();
+
     const select = $("#campaign-character-select");
     select.innerHTML = "";
 
-    if (!myCharacters.length) {
-      select.innerHTML = '<option value="">Crie uma ficha na aba Fichas</option>';
-      $("#link-character").disabled = true;
-    } else {
-      $("#link-character").disabled = false;
-
-      myCharacters.forEach(character => {
-        const option = document.createElement("option");
-        option.value = character.id;
-        option.textContent = character.data.name || "Personagem sem nome";
-        select.append(option);
-      });
+    if (!characters.length) {
+      select.add(new Option("Crie uma ficha primeiro", ""));
+      $("#select-campaign-character").disabled = true;
+      return;
     }
 
-    const { data, error } = await db
+    $("#select-campaign-character").disabled = false;
+
+    select.add(new Option("Selecione uma ficha", ""));
+
+    characters.forEach(character => {
+      select.add(new Option(
+        character.data?.name || "Personagem sem nome",
+        character.id
+      ));
+    });
+
+    const { data: member } = await db
       .from("oneshot_members")
       .select("character_id")
       .eq("oneshot_id", currentCampaign.id)
       .eq("user_id", user.id)
       .maybeSingle();
 
-    if (error) {
-      $("#linked-character-status").textContent = error.message;
-      return;
-    }
-
-    if (data?.character_id) {
-      select.value = data.character_id;
-      await displayLinkedCharacter(data.character_id);
-    } else {
-      $("#linked-character-status").textContent = "Nenhuma ficha vinculada ainda.";
-      $("#campaign-character-card").innerHTML = "";
+    if (member?.character_id) {
+      select.value = member.character_id;
     }
   }
 
-  $("#link-character").onclick = async () => {
-    const id = $("#campaign-character-select").value;
-    if (!id) return;
+  async function selectCampaignCharacter() {
+    const characterId = $("#campaign-character-select").value;
+
+    if (!characterId) {
+      return notify("Selecione uma ficha.");
+    }
 
     const { error } = await db.rpc("select_character_for_oneshot", {
       p_oneshot_id: currentCampaign.id,
-      p_character_id: id
+      p_character_id: characterId
     });
 
     if (error) {
-      $("#linked-character-status").textContent = error.message;
-      return;
+      return notify("Erro ao vincular ficha: " + error.message);
     }
 
-    $("#linked-character-status").textContent = "Ficha vinculada à campanha.";
-    await displayLinkedCharacter(id);
-  };
-
-  async function displayLinkedCharacter(id) {
-    const character = myCharacters.find(item => item.id === id);
-
-    if (!character) {
-      $("#campaign-character-card").innerHTML =
-        '<div class="empty-state">Ficha vinculada não encontrada na sua lista.</div>';
-      selectedCharacter = null;
-      return;
-    }
-
-    selectedCharacter = character;
-
-    const data = character.data;
-
-    $("#campaign-character-card").innerHTML = `
-      <div class="character-summary">
-        <strong>${escapeHtml(data.name || "Personagem")}</strong><br>
-        Profissão: ${escapeHtml(data.profession || "—")}<br>
-        PV: ${escapeHtml(data.pv_current ?? "—")} / ${Number(data.vigor || 1) * 10}<br>
-        Determinação: ${escapeHtml(data.det_current ?? "—")} / ${Number(data.wisdom || 1) * 10}<br>
-        Força ${escapeHtml(data.strength)} ·
-        Sabedoria ${escapeHtml(data.wisdom)} ·
-        Vigor ${escapeHtml(data.vigor)} ·
-        Agilidade ${escapeHtml(data.agility)}
-      </div>`;
+    notify("Ficha vinculada à campanha!");
+    await loadRollHistory();
   }
 
+  // --------------------------------------------------
   // ESCUDO DO MESTRE
+  // --------------------------------------------------
 
-  async function loadPlayersAndRolls() {
-    const list = $("#player-list");
-    list.innerHTML = "";
-
+  async function loadPlayers() {
     const { data, error } = await db
       .from("oneshot_members")
-      .select("user_id,role,character_id")
+      .select("user_id, role, character_id")
       .eq("oneshot_id", currentCampaign.id);
+
+    const list = $("#player-list");
+    list.innerHTML = "";
 
     if (error) {
       list.textContent = error.message;
@@ -658,84 +731,53 @@
       if (member.character_id) {
         const { data: character } = await db
           .from("characters")
-          .select("date")
+          .select("data")
           .eq("id", member.character_id)
           .maybeSingle();
 
         const characterName = document.createElement("span");
-        characterName.textContent =
-          "Personagem: " + (character?.date?.name || "Sem nome");
-
+        characterName.textContent = character?.data?.name
+          ? "Personagem: " + character.data.name
+          : "Ficha vinculada";
         row.append(characterName);
       } else if (member.role === "player") {
         const noCharacter = document.createElement("span");
-        noCharacter.textContent = "Sem ficha vinculada";
+        noCharacter.textContent = "Nenhuma ficha selecionada.";
         row.append(noCharacter);
       }
 
-      list.append(row);
+      list.appendChild(row);
     }
-
-    await loadRollHistory();
   }
 
-  async function loadRollHistory() {
-    const history = $("#roll-history");
-    history.innerHTML = "";
-
-    const { data, error } = await db
-      .from("dice_rolls")
-      .select("user_id,character_id,attribute,dice_results,total,difficulty,success,created_at")
-      .eq("oneshot_id", currentCampaign.id)
-      .order("created_at", { ascending: false })
-      .limit(100);
-
-    if (error) {
-      history.textContent = error.message;
-      return;
-    }
-
-    if (!data?.length) {
-      history.innerHTML = '<div class="empty-state">Nenhuma rolagem registrada nesta campanha.</div>';
-      return;
-    }
-
-    data.forEach(roll => {
-      const entry = document.createElement("div");
-      entry.className = "roll-entry";
-
-      const playerName = roll.user_id === user.id
-        ? "Mestre"
-        : "Jogador " + roll.user_id.slice(0, 8);
-
-      entry.innerHTML = `
-        <strong>${roll.success ? "SUCESSO" : "FALHA"} — ${escapeHtml(attributeNames[roll.attribute] || roll.attribute)}</strong><br>
-        ${escapeHtml((roll.dice_results || []).join(" + "))} = ${escapeHtml(roll.total)} · DT ${escapeHtml(roll.difficulty)}
-        <small>${playerName} · ${new Date(roll.created_at).toLocaleString("pt-BR")}</small>
-      `;
-
-      history.append(entry);
-    });
-  }
-
-  // ROLAGEM DE DADOS
+  // --------------------------------------------------
+  // ROLAGENS D6 E HISTÓRICO
+  // --------------------------------------------------
 
   $("#roll-dice").onclick = async () => {
+    if (!currentCampaign || currentRole !== "player") {
+      return notify("Abra uma campanha como jogador para rolar dados.");
+    }
+
+    const selectedCharacter = $("#campaign-character-select")?.value;
     if (!selectedCharacter) {
-      alert("Vincule uma ficha à campanha antes de rolar.");
-      return;
+      return notify("Vincule uma ficha à campanha antes de rolar.");
     }
 
     const attribute = $("#dice-attribute").value;
     const difficulty = Number($("#dice-difficulty").value);
-    const count = Number(selectedCharacter.data[attribute]);
 
-    if (
-      !Number.isInteger(count) || count < 1 || count > 3 ||
-      !Number.isInteger(difficulty) || difficulty < 1
-    ) {
-      alert("Confira o atributo e a DT.");
-      return;
+    const character = characters.find(item => item.id === selectedCharacter);
+    if (!character) return notify("Ficha não encontrada.");
+
+    const count = Number(character.data?.[attribute]);
+
+    if (!Number.isInteger(count) || count < 1 || count > 3) {
+      return notify("Atributo inválido.");
+    }
+
+    if (!Number.isInteger(difficulty) || difficulty < 1) {
+      return notify("Informe uma DT válida.");
     }
 
     const dice = Array.from(
@@ -746,52 +788,115 @@
     const total = dice.reduce((sum, value) => sum + value, 0);
     const success = total >= difficulty;
 
-    const result = $("#dice-result");
-    result.className = "dice-result " + (success ? "success" : "failure");
-
-    result.innerHTML = `
-      <strong>${success ? "SUCESSO!" : "FALHA!"}</strong>
-      <span>${attributeNames[attribute]} — ${count}d6</span>
-      <p>Resultado: ${dice.join(" + ")} = ${total}</p>
-      <p>DT: ${difficulty}</p>
-    `;
-
-    const { error } = await db
-      .from("dice_rolls")
-      .insert({
-        oneshot_id: currentCampaign.id,
-        user_id: user.id,
-        character_id: selectedCharacter.id,
-        attribute,
-        dice_results: dice,
-        total,
-        difficulty,
-        success
-      });
+    const { error } = await db.from("dice_rolls").insert({
+      oneshot_id: currentCampaign.id,
+      user_id: user.id,
+      character_id: selectedCharacter,
+      attribute,
+      dice_results: dice,
+      total,
+      difficulty,
+      success
+    });
 
     if (error) {
-      alert("Rolagem feita, mas não foi registrada no histórico: " + error.message);
+      return notify("A rolagem aconteceu, mas não foi registrada: " + error.message);
     }
+
+    const result = $("#campaign-roll-result");
+    result.className = "dice-result " + (success ? "success" : "failure");
+    result.textContent =
+      `${success ? "SUCESSO!" : "FALHA!"} — ${attributeNames[attribute]}: ` +
+      `${dice.join(" + ")} = ${total} | DT ${difficulty}`;
+
+    await loadRollHistory();
   };
 
+  async function loadRollHistory() {
+    const history = currentRole === "master"
+      ? $("#player-list")
+      : $("#campaign-roll-history");
+
+    if (!history) return;
+
+    const { data, error } = await db
+      .from("dice_rolls")
+      .select("user_id, character_id, attribute, dice_results, total, difficulty, success, created_at")
+      .eq("oneshot_id", currentCampaign.id)
+      .order("created_at", { ascending: false })
+      .limit(50);
+
+    if (error) {
+      const warning = document.createElement("p");
+      warning.className = "muted";
+      warning.textContent = "Não foi possível carregar o histórico: " + error.message;
+      history.appendChild(warning);
+      return;
+    }
+
+    let container = $("#campaign-roll-history");
+
+    if (currentRole === "master") {
+      container = $("#master-roll-history");
+
+      if (!container) {
+        container = document.createElement("div");
+        container.id = "master-roll-history";
+        container.innerHTML = "<h3>Histórico de rolagens</h3>";
+        $("#master-panel").appendChild(container);
+      }
+    }
+
+    container.innerHTML = "<h3>Histórico de rolagens</h3>";
+
+    if (!data?.length) {
+      const empty = document.createElement("p");
+      empty.className = "muted";
+      empty.textContent = "Nenhuma rolagem registrada ainda.";
+      container.appendChild(empty);
+      return;
+    }
+
+    data.forEach(roll => {
+      const row = document.createElement("div");
+      row.className = "player-row";
+
+      const title = document.createElement("strong");
+      title.textContent =
+        `${attributeNames[roll.attribute] || roll.attribute}: ` +
+        `${(roll.dice_results || []).join(" + ")} = ${roll.total}`;
+
+      const details = document.createElement("span");
+      details.textContent =
+        `${roll.success ? "SUCESSO" : "FALHA"} · DT ${roll.difficulty} · ` +
+        `Jogador ${roll.user_id.slice(0, 8)}`;
+
+      row.append(title, details);
+      container.appendChild(row);
+    });
+  }
+
+  // --------------------------------------------------
   // RESTAURAR SESSÃO
+  // --------------------------------------------------
 
   async function initialize() {
     if (!db) {
-      authMessage("Configure o config.js com os dados do Supabase.");
+      message("Configure o config.js com os dados do Supabase.");
       return;
     }
 
     const { data, error } = await db.auth.getSession();
 
     if (error) {
-      authMessage(error.message);
+      message(error.message);
       return;
     }
 
     if (data.session) {
       user = data.session.user;
       showDashboard();
+      prepareDashboard();
       await loadCharacters();
       await loadCampaigns();
     }
