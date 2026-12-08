@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#101010">
+  <title>RUN! — Central de Campanhas</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="logo" href="#">RUN<span>!</span></a>
+    <span class="top-label">CENTRAL DE CAMPANHAS</span>
+    <button id="logout" class="secondary hidden">Sair</button>
+  </header>
+
+  <main class="container">
+    <!-- LOGIN E CADASTRO -->
+    <section id="auth-screen" class="auth-screen">
+      <div class="hero">
+        <span class="eyebrow">RPG DE TERROR E SOBREVIVÊNCIA</span>
+        <h1>NINGUÉM<br><em>ESTÁ</em><br>SEGURO.</h1>
+        <p>Entre na sua campanha. Sua ficha acompanha você.</p>
+      </div>
+
+      <div class="panel auth-panel">
+        <div class="tabs">
+          <button id="login-tab" class="tab active">Entrar</button>
+          <button id="register-tab" class="tab">Criar conta</button>
+        </div>
+
+        <form id="login-form">
+          <label>Username
+            <input id="login-username" required autocomplete="username">
+          </label>
+          <label>Senha
+            <input id="login-password" type="password" required>
+          </label>
+          <button class="primary">Entrar</button>
+        </form>
+
+        <form id="register-form" class="hidden">
+          <label>Username
+            <input id="register-username" required minlength="3"
+              maxlength="24" pattern="[A-Za-z0-9_]+">
+          </label>
+          <label>Senha
+            <input id="register-password" type="password" required minlength="6">
+          </label>
+          <button class="primary">Criar conta</button>
+        </form>
+
+        <p id="auth-message" class="message"></p>
+      </div>
+    </section>
+
+    <!-- ÁREA PRINCIPAL -->
+    <section id="dashboard" class="hidden">
+      <div class="page-heading">
+        <div>
+          <span class="eyebrow">ÁREA DE JOGO</span>
+          <h1>MINHAS ONESHOTS</h1>
+        </div>
+        <span id="username-display"></span>
+      </div>
+
+      <div class="create-grid">
+        <section class="panel">
+          <h2>Criar oneshot</h2>
+          <form id="create-campaign-form">
+            <label>Nome da oneshot
+              <input id="campaign-name" required maxlength="60"
+                placeholder="Ex.: RUN! — Última ligação">
+            </label>
+            <label>Descrição
+              <textarea id="campaign-description" rows="3"
+                placeholder="Sinopse da aventura..."></textarea>
+            </label>
+            <button class="primary">Criar oneshot</button>
+          </form>
+        </section>
+
+        <section class="panel">
+          <h2>Entrar com convite</h2>
+          <form id="join-campaign-form">
+            <label>Código de convite
+              <input id="invite-code" required maxlength="12"
+                placeholder="Ex.: A7K9P2">
+            </label>
+            <button class="secondary">Entrar na oneshot</button>
+          </form>
+        </section>
+      </div>
+
+      <section class="campaign-section">
+        <h2>Suas campanhas</h2>
+        <div id="campaign-list" class="campaign-list"></div>
+      </section>
+
+      <!-- MESA ABERTA -->
+      <section id="campaign-view" class="hidden">
+        <button id="back-button" class="secondary back-button">
+          ← Voltar às campanhas
+        </button>
+
+        <div class="campaign-heading">
+          <span id="campaign-role" class="eyebrow"></span>
+          <h1 id="campaign-title"></h1>
+          <p id="campaign-description-view"></p>
+        </div>
+
+        <!-- ESCUDO DO MESTRE -->
+        <section id="master-panel" class="panel hidden">
+          <div class="master-heading">
+            <div>
+              <span class="eyebrow">CONTROLE DA MESA</span>
+              <h2>Escudo do Mestre</h2>
+            </div>
+            <span class="master-badge">MESTRE</span>
+          </div>
+
+          <p class="muted">Código para convidar jogadores:</p>
+          <div class="invite-box">
+            <code id="campaign-invite-code"></code>
+            <button id="copy-invite" class="secondary">Copiar código</button>
+          </div>
+
+          <h3>Jogadores da mesa</h3>
+          <div id="player-list"></div>
+        </section>
+
+        <!-- FICHA DO JOGADOR -->
+        <section id="character-panel" class="panel hidden">
+          <div class="section-heading">
+            <div>
+              <span class="eyebrow">SUA FICHA</span>
+              <h2>Personagem</h2>
+            </div>
+            <span id="save-status" class="save-status">Não salvo</span>
+          </div>
+
+          <form id="character-form">
+            <h3>Informações do personagem</h3>
+            <div class="form-grid">
+              <label>Nome
+                <input name="name" placeholder="Nome do personagem">
+              </label>
+              <label>Idade
+                <input name="age" type="number" min="1">
+              </label>
+              <label>Profissão
+                <input name="profession">
+              </label>
+              <label>Personalidade
+                <textarea name="personality" rows="2"></textarea>
+              </label>
+              <label class="full">História
+                <textarea name="history" rows="3"></textarea>
+              </label>
+              <label class="full">Características
+                <textarea name="features" rows="2"></textarea>
+              </label>
+            </div>
+
+            <h3>Atributos</h3>
+            <p class="muted">Todos começam em 1. Distribua 4 pontos extras. Máximo inicial: 3.</p>
+            <div class="attributes">
+              <label>Força<input name="strength" type="number" min="1" max="3" value="1"></label>
+              <label>Sabedoria<input name="wisdom" type="number" min="1" max="3" value="1"></label>
+              <label>Vigor<input name="vigor" type="number" min="1" max="3" value="1"></label>
+              <label>Agilidade<input name="agility" type="number" min="1" max="3" value="1"></label>
+            </div>
+            <p id="attribute-counter" class="muted">Pontos extras: 0/4</p>
+
+            <h3>Rolagem de dados</h3>
+            <p class="muted">O atributo escolhido define quantos D6 serão rolados.</p>
+            <div class="dice-controls">
+              <label>Atributo
+                <select id="dice-attribute">
+                  <option value="strength">Força</option>
+                  <option value="wisdom">Sabedoria</option>
+                  <option value="vigor">Vigor</option>
+                  <option value="agility">Agilidade</option>
+                </select>
+              </label>
+              <label>Dificuldade (DT)
+                <input id="dice-difficulty" type="number" min="1" value="9">
+              </label>
+              <button id="roll-dice" type="button" class="primary">Rolar dados</button>
+            </div>
+            <div id="dice-result" class="dice-result" aria-live="polite">
+              Aguardando rolagem...
+            </div>
+
+            <h3>Status</h3>
+            <div class="status-grid">
+              <label>PV atuais
+                <input name="pv_current" type="number" min="0" value="10">
+                <small id="pv-maximum">Máximo: 10</small>
+              </label>
+              <label>DT atuais
+                <input name="det_current" type="number" min="0" value="10">
+                <small id="det-maximum">Máximo: 10</small>
+              </label>
+            </div>
+
+            <h3>Inventário — 6 espaços</h3>
+            <div class="form-grid inventory">
+              <label>Espaço 1<input name="item1"></label>
+              <label>Espaço 2<input name="item2"></label>
+              <label>Espaço 3<input name="item3"></label>
+              <label>Espaço 4<input name="item4"></label>
+              <label>Espaço 5<input name="item5"></label>
+              <label>Espaço 6<input name="item6"></label>
+            </div>
+
+            <h3>Equipamentos</h3>
+            <div class="form-grid">
+              <label>Arma principal<input name="weapon_primary"></label>
+              <label>Arma secundária<input name="weapon_secondary"></label>
+              <label>Munição<input name="ammo"></label>
+              <label>Proteção / Armadura<input name="armor"></label>
+            </div>
+
+            <h3>Condições</h3>
+            <div class="form-grid">
+              <label>Ferimentos<textarea name="injuries" rows="2"></textarea></label>
+              <label>Condições especiais<textarea name="conditions" rows="2"></textarea></label>
+              <label class="full">Observações<textarea name="notes" rows="2"></textarea></label>
+            </div>
+
+            <button class="primary save-button">Salvar ficha</button>
+          </form>
+        </section>
+      </section>
+    </section>
+  </main>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
